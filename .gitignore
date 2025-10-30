@@ -1,0 +1,8 @@
+node_modules
+
+.env
+
+package/
+cdk/cdk.out/
+cdk/cdk_cicd.out/
+cdk/out.txt

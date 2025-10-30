@@ -1,0 +1,49 @@
+{
+  "load-balancer-listener:account=624352856240:listenerArn=arn$:aws$:elasticloadbalancing$:us-west-2$:624352856240$:listener/app/CdkSt-ALBAE-TY4Y58OSGAW6/a2de493843279057/215a218362d29184:loadBalancerType=application:region=us-west-2": {
+    "listenerArn": "arn:aws:elasticloadbalancing:us-west-2:624352856240:listener/app/CdkSt-ALBAE-TY4Y58OSGAW6/a2de493843279057/215a218362d29184",
+    "listenerPort": 443,
+    "securityGroupIds": ["sg-0e67d08d269d530c6"]
+  },
+  "vpc-provider:account=624352856240:filter.isDefault=true:region=us-west-2:returnAsymmetricSubnets=true": {
+    "vpcId": "vpc-de82aab6",
+    "vpcCidrBlock": "172.31.0.0/16",
+    "ownerAccountId": "624352856240",
+    "availabilityZones": [],
+    "subnetGroups": [
+      {
+        "name": "Public",
+        "type": "Public",
+        "subnets": [
+          {
+            "subnetId": "subnet-df82aab7",
+            "cidr": "172.31.16.0/20",
+            "availabilityZone": "us-west-2a",
+            "routeTableId": "rtb-d782aabf"
+          },
+          {
+            "subnetId": "subnet-d182aab9",
+            "cidr": "172.31.32.0/20",
+            "availabilityZone": "us-west-2b",
+            "routeTableId": "rtb-d782aabf"
+          },
+          {
+            "subnetId": "subnet-d082aab8",
+            "cidr": "172.31.0.0/20",
+            "availabilityZone": "us-west-2c",
+            "routeTableId": "rtb-d782aabf"
+          },
+          {
+            "subnetId": "subnet-3eb6a216",
+            "cidr": "172.31.48.0/20",
+            "availabilityZone": "us-west-2d",
+            "routeTableId": "rtb-d782aabf"
+          }
+        ]
+      }
+    ]
+  },
+  "security-group:account=624352856240:region=us-west-2:securityGroupId=sg-0e67d08d269d530c6": {
+    "securityGroupId": "sg-0e67d08d269d530c6",
+    "allowAllOutbound": false
+  }
+}
