@@ -5,6 +5,8 @@ import * as iam from "aws-cdk-lib/aws-iam";
 import * as s3assets from "aws-cdk-lib/aws-s3-assets";
 import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
 import * as s3 from "aws-cdk-lib/aws-s3";
+import * as elbv2 from "aws-cdk-lib/aws-elasticloadbalancingv2";
+import * as cr from "aws-cdk-lib/custom-resources";
 
 type BalancerType = "shared"; // we only support shared in this example
 
@@ -28,7 +30,6 @@ export class N8nStack extends cdk.Stack {
     const subnets = ["subnet-0b1b73bc22b942bd6", "subnet-0175f4dc508089edb"];
 
     // --------- EB APP ZIP (hooks + Procfile) -----------
-    // Place the small bundle described below in ./n8n-eb (next section).
     const ebBundle = new s3assets.Asset(this, "N8nEbBundle", {
       path: `${__dirname}/../../n8n-eb`,
     });
@@ -39,7 +40,6 @@ export class N8nStack extends cdk.Stack {
     });
 
     // --------- Secrets for n8n security ----------------
-    // n8n strongly recommends an encryption key and (optionally) basic auth.
     const encryptionSecret = new secretsmanager.Secret(this, "N8nEncryptionKey", {
       description: "n8n ENCRYPTION_KEY",
       generateSecretString: { passwordLength: 32 },
@@ -58,13 +58,11 @@ export class N8nStack extends cdk.Stack {
       ],
     });
 
-    // Grant read access to secrets for the EC2 role
     encryptionSecret.grantRead(beanstalkIamRole);
     basicAuthPassword.grantRead(beanstalkIamRole);
-
     internalBucket.grantReadWrite(beanstalkIamRole);
 
-    // EB needs to pull the app zip from its "elasticbeanstalk-*" buckets
+    // EB needs to pull the app zip from EB buckets
     beanstalkIamRole.addToPolicy(
       new iam.PolicyStatement({
         effect: iam.Effect.ALLOW,
@@ -110,10 +108,10 @@ export class N8nStack extends cdk.Stack {
         { namespace: "aws:ec2:vpc", optionName: "VPCId", value: vpcId },
         { namespace: "aws:ec2:vpc", optionName: "Subnets", value: subnets.join(",") },
 
-        // Listener rule for n8n.heyferrante.com
-        { namespace: "aws:elbv2:listener:443", optionName: "Rules", value: "N8nHostRule" },
-        { namespace: "aws:elbv2:listenerrule:N8nHostRule", optionName: "HostHeaders", value: "n8n.heyferrante.com" },
-        { namespace: "aws:elbv2:listenerrule:N8nHostRule", optionName: "Priority", value: "1" },
+        // NOTE: Removed EB-managed listener rule config; we’ll add our own CfnListenerRule.
+        // { namespace: "aws:elbv2:listener:443", optionName: "Rules", value: "N8nHostRule" },
+        // { namespace: "aws:elbv2:listenerrule:N8nHostRule", optionName: "HostHeaders", value: "n8n.heyferrante.com" },
+        // { namespace: "aws:elbv2:listenerrule:N8nHostRule", optionName: "Priority", value: "1" },
       ];
 
     const optionSettings: elasticbeanstalk.CfnEnvironment.OptionSettingProperty[] =
@@ -124,49 +122,41 @@ export class N8nStack extends cdk.Stack {
         { namespace: "aws:autoscaling:asg", optionName: "MinSize", value: "1" },
         { namespace: "aws:autoscaling:asg", optionName: "MaxSize", value: "1" },
 
-        // SSH key (optional, match your other envs)
+        // SSH key (optional)
         { namespace: "aws:autoscaling:launchconfiguration", optionName: "EC2KeyName", value: "mfmain" },
 
-        // --------- Attach extra EBS volume for n8n data ----------
-        // Creates a NEW 100GiB gp3 volume at /dev/sdh. We'll format+mount it in a hook.
-        // Syntax documented in AWS EB blog (BlockDeviceMappings). 
-        // Example: "/dev/sdh=:100" => new 100GiB volume on /dev/sdh
+        // Extra EBS volume for n8n data
         { namespace: "aws:autoscaling:launchconfiguration", optionName: "BlockDeviceMappings", value: "/dev/sdh=:100" },
 
-        // --------- Environment vars for n8n ----------------------
-        // EB Node.js expects your app to bind to PORT:
+        // Env vars
         { namespace: "aws:elasticbeanstalk:application:environment", optionName: "PORT", value: "8080" },
         { namespace: "aws:elasticbeanstalk:application:environment", optionName: "N8N_PORT", value: "8080" },
 
-        // Secure reverse-proxy configuration
         { namespace: "aws:elasticbeanstalk:application:environment", optionName: "N8N_HOST", value: "n8n.heyferrante.com" },
         { namespace: "aws:elasticbeanstalk:application:environment", optionName: "N8N_PROTOCOL", value: "https" },
         { namespace: "aws:elasticbeanstalk:application:environment", optionName: "WEBHOOK_URL", value: "https://n8n.heyferrante.com/" },
         { namespace: "aws:elasticbeanstalk:application:environment", optionName: "N8N_PROXY_HOPS", value: "1" },
 
-        // Your existing prefs (tightened)
         { namespace: "aws:elasticbeanstalk:application:environment", optionName: "N8N_SECURE_COOKIE", value: "true" },
         { namespace: "aws:elasticbeanstalk:application:environment", optionName: "N8N_PAYLOAD_SIZE_MAX", value: "268435456" },
         { namespace: "aws:elasticbeanstalk:application:environment", optionName: "NO_PROXY", value: "localhost,llm.heyferrante.com,host.docker.internal" },
 
-        // Basic auth (user in plain env; password from Secrets Manager)
         { namespace: "aws:elasticbeanstalk:application:environment", optionName: "N8N_BASIC_AUTH_ACTIVE", value: "true" },
         { namespace: "aws:elasticbeanstalk:application:environment", optionName: "N8N_BASIC_AUTH_USER", value: "admin" },
 
-        // Bucket passthrough (optional)
         { namespace: "aws:elasticbeanstalk:application:environment", optionName: "INTERNAL_S3_BUCKET_NAME", value: internalBucket.bucketName },
 
-        // Pull selected variables from Secrets Manager (AL2023 supports this namespace)
-        // These become process env vars at runtime.
+        // Secrets Manager passthrough
         { namespace: "aws:elasticbeanstalk:application:environmentsecrets", optionName: "N8N_ENCRYPTION_KEY", value: encryptionSecret.secretArn },
         { namespace: "aws:elasticbeanstalk:application:environmentsecrets", optionName: "N8N_BASIC_AUTH_PASSWORD", value: basicAuthPassword.secretArn },
 
-        // Shared ALB wiring
+        // Shared ALB wiring (w/o EB listener rules)
         ...sharedLbSettings,
       ];
 
     // --------- EB Environment --------------------------
-    const env = new elasticbeanstalk.CfnEnvironment(this, "N8nEnvironment", {
+    const uniqueId = "20251030";
+    const env = new elasticbeanstalk.CfnEnvironment(this, `N8nEnvironment${uniqueId}`, {
       environmentName: envName,
       applicationName: app.applicationName || applicationName,
       solutionStackName: "64bit Amazon Linux 2023 v6.6.4 running Node.js 22",
@@ -176,8 +166,51 @@ export class N8nStack extends cdk.Stack {
 
     env.addDependency(beanstalkInstanceProfile);
 
-    // (Optional) show you the listener ARN you used—stick with existing shared rule configuration on your side.
-    // If you want to programmatically add an ALB rule like your other stack does via elbv2, you can,
-    // but since you're already using shared-LB option settings above, it’s not necessary here.
+    // --------- Find EB-managed Target Group via Tags ---
+    // Tag: elasticbeanstalk:environment-name = <envName>
+    const tgLookup = new cr.AwsCustomResource(this, "FindEbTargetGroup", {
+      onCreate: {
+        service: "ResourceGroupsTaggingAPI",
+        action: "getResources",
+        parameters: {
+          ResourceTypeFilters: ["elasticloadbalancing:targetgroup"],
+          TagFilters: [{ Key: "elasticbeanstalk:environment-name", Values: [envName] }],
+        },
+        // Pick the first match (works for single-process EB envs)
+        outputPaths: ["ResourceTagMappingList.0.ResourceARN"],
+        physicalResourceId: cr.PhysicalResourceId.of(`${envName}-tg-lookup`),
+      },
+      policy: cr.AwsCustomResourcePolicy.fromStatements([
+        new iam.PolicyStatement({
+          actions: ["tag:GetResources"],
+          resources: ["*"],
+        }),
+      ]),
+      // ensure a fresh lookup on updates, too
+      onUpdate: {
+        service: "ResourceGroupsTaggingAPI",
+        action: "getResources",
+        parameters: {
+          ResourceTypeFilters: ["elasticloadbalancing:targetgroup"],
+          TagFilters: [{ Key: "elasticbeanstalk:environment-name", Values: [envName] }],
+        },
+        outputPaths: ["ResourceTagMappingList.0.ResourceARN"],
+        physicalResourceId: cr.PhysicalResourceId.of(`${envName}-tg-lookup`),
+      },
+    });
+    tgLookup.node.addDependency(env);
+
+    const targetGroupArn = tgLookup.getResponseField("ResourceTagMappingList.0.ResourceARN");
+
+    // --------- Absolute-priority Listener Rule ----------
+    new elbv2.CfnListenerRule(this, "N8nFixedPriorityRule", {
+      listenerArn: albListenerArn,
+      priority: 23, // absolute on the shared listener
+      conditions: [{
+        field: "host-header",
+        hostHeaderConfig: { values: ["n8n.heyferrante.com"] },
+      }],
+      actions: [{ type: "forward", targetGroupArn }],
+    }).node.addDependency(tgLookup);
   }
 }
